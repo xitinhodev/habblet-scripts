@@ -1,4 +1,4 @@
-import { textDecoder, textEncoder } from '../utils.js';
+import { textDecoder, textEncoder, toUint8Array } from '../utils.js';
 
 export class ByteReader {
     constructor(data) {
@@ -22,7 +22,7 @@ export class ByteReader {
     }
 
     canRead(n) {
-        return this.remaining() >= n;
+        return Number.isInteger(n) && n >= 0 && this.remaining() >= n;
     }
 
     readByte() {
@@ -62,6 +62,9 @@ export class ByteReader {
 
 export class PacketWriter {
     constructor(initialCap = 256) {
+        if (!Number.isSafeInteger(initialCap) || initialCap < 6) {
+            throw new RangeError('Capacidade deve ser um inteiro de pelo menos 6 bytes');
+        }
         this.buf = new Uint8Array(initialCap);
         this.view = new DataView(this.buf.buffer);
         this.pos = 6; // reserva 4B length + 2B headerId
@@ -103,7 +106,8 @@ export class PacketWriter {
     }
 
     writeString(str) {
-        const bytes = textEncoder.encode(str || '');
+        const bytes = textEncoder.encode(str ?? '');
+        if (bytes.byteLength > 65535) throw new RangeError('String excede 65535 bytes UTF-8');
         this._ensure(2 + bytes.byteLength);
         this.view.setUint16(this.pos, bytes.byteLength, false);
         this.pos += 2;
@@ -111,6 +115,15 @@ export class PacketWriter {
             this.buf.set(bytes, this.pos);
             this.pos += bytes.byteLength;
         }
+        return this;
+    }
+
+    writeBytes(bytes) {
+        const chunk = toUint8Array(bytes);
+        if (!chunk) throw new TypeError('writeBytes espera um buffer binario');
+        this._ensure(chunk.byteLength);
+        this.buf.set(chunk, this.pos);
+        this.pos += chunk.byteLength;
         return this;
     }
 

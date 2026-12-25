@@ -1,6 +1,8 @@
 # habblet-scripts
 
-Scripts de Tampermonkey pro Habblet.
+Scripts de Tampermonkey para Habblet criados por
+[`xitinhodev`](https://github.com/xitinhodev/habblet-scripts).
+Esta revisão preserva o histórico e a licença MIT do projeto.
 
 ## Como usar
 
@@ -41,3 +43,27 @@ npm run build
 npm test
 npm run check
 ```
+
+## Revisão de confiabilidade
+
+Esta cópia inclui Mimic **15.1.3**, Room Cloner **11.2.3** e Injetor de Fotos **1.0.3**.
+As mudanças estão descritas em [`REVISAO.md`](REVISAO.md), com os problemas encontrados,
+as correções, os testes executados e as limitações da validação.
+
+`npm run build` agora valida e atualiza os três scripts. Os trechos marcados como
+`BEGIN SHARED RUNTIME` são gerados: edite os módulos em `src/protocol/` e `src/room-data.js`,
+depois execute o build. O restante do cloner e da câmera continua no respectivo `.user.js`.
+`npm run benchmark` executa a comparação sintética do buffer descrita na revisão.
+
+Para instalar, abra um dos links acima com o Tampermonkey instalado. Também é possível
+editar o script no Tampermonkey e substituir o conteúdo pelo arquivo `.user.js`
+correspondente. Faça uma exportação da configuração e do quarto antes de testar.
+Os links de instalação e atualização desta revisão apontam para este repositório.
+
+Para enviar o projeto completo a alguém, compartilhe o link deste repositório ou use
+**Code → Download ZIP**. A revisão foi validada com 53 testes automatizados;
+o funcionamento dentro da build atual do Habblet ainda precisa de teste no jogo.
+
+Os três scripts incluem uma cobra em ASCII apenas nos comentários no início do código.
+O desenho e os créditos de ajuda vêm de `src/signature.txt`; nenhuma assinatura é exibida
+nos painéis do jogo. Os créditos originais de xitinhodev foram mantidos.

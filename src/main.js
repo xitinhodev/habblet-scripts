@@ -327,7 +327,15 @@ export function bootstrapSuite() {
         },
         onSocketClose: () => {
             ui?.atualizarIndicadorConexao(false);
+            disparador.parar(true);
+            mimicEngine.limparTudo();
+            shield.onRoomExit();
+            targetManager.limparEstadoDoQuarto();
+            hopper.estaEmQuarto = false;
             if (hopper.ativo) hopper.parar(false, 'WebSocket desconectado.');
+            ui?.renderizarAlvosAtivos();
+            ui?.renderizarRadar();
+            ui?.renderizarUsuariosSalaDisparador();
         }
     });
 
@@ -378,9 +386,8 @@ export function bootstrapSuite() {
             if (ui.mounted) return true;
             if (shouldMountUI()) {
                 ui.mount();
-                return true;
             }
-            return false;
+            return ui.mounted;
         };
 
         window.addEventListener('DOMContentLoaded', tryAutoMount);

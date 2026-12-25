@@ -294,7 +294,7 @@ export class UIController {
             if (!file) return;
             try {
                 this.configStore.importJson(await file.text());
-                this.headerManager.applyOverrides(this.configStore.cfg.headerOverrides);
+                this.applyConfigToRuntime();
                 this.syncInputsFromConfig();
                 this.atualizarVisibilidadeCampoNick();
                 this.renderizarPacksDisparador();
@@ -527,6 +527,7 @@ export class UIController {
         };
         $('hm-btn-reset-cfg').onclick = () => {
             this.configStore.reset();
+            this.applyConfigToRuntime();
             this.syncInputsFromConfig();
             this.renderizarPacksDisparador();
             this.renderizarHeadersInspector();
@@ -540,6 +541,24 @@ export class UIController {
 
         this.tornarArrastavel(ball, ball, () => this.alternarMenu(), (pos) => { cfg.ballPos = pos; this.configStore.save(); });
         this.tornarArrastavel(panel, $('hm-drag'), null, (pos) => { cfg.panelPos = pos; this.configStore.save(); });
+    }
+
+    applyConfigToRuntime() {
+        // Invalida tarefas da configuracao anterior antes de restaurar os alvos importados.
+        this.disparador.parar(true);
+        this.hopper.parar(true);
+        this.mimic.limparTudo();
+        this.mimic.selecionandoAlvo = false;
+        this.targets.alvosMap.clear();
+        this.targets.sentinelaFake = null;
+        this.targets.mimicAtivo = false;
+        this.targets.restoreSavedTargets();
+        this.targets.onUsersBatch([...this.targets.usuariosPorIndex.values()]);
+        this.headerManager.applyOverrides(this.configStore.cfg.headerOverrides);
+        this.configStore.save(this.targets.alvosMap, true);
+        this.renderizarAlvosAtivos();
+        this.renderizarRadar();
+        this.atualizarUIEstado();
     }
 
     trocarAba(aba) {

@@ -12,10 +12,31 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-test('tampermonkey.user.js executa em sandbox VM e imita fala recebida via WebSocket', async () => {
-    const info = buildBundle();
+function scopedTimers(context) {
+    const active = new Set();
+    context.after(() => { for (const handle of active) clearTimeout(handle); });
+    return {
+        setTimeout(fn, delay, ...args) {
+            const handle = setTimeout(() => { active.delete(handle); fn(...args); }, delay);
+            active.add(handle);
+            return handle;
+        },
+        clearTimeout(handle) { active.delete(handle); clearTimeout(handle); }
+    };
+}
+
+test('as tres distribuicoes estao sincronizadas com as fontes e nao rodam em todos os sites', () => {
+    const { files } = buildBundle({ write: false });
+    for (const [filename, source] of Object.entries(files)) {
+        assert.equal(fs.readFileSync(path.join(ROOT, filename), 'utf8'), source, `Rode npm run build: ${filename}`);
+        assert.doesNotMatch(source, /^\/\/ @match\s+\*:\/\/\*\/\*\s*$/m);
+    }
+});
+
+test('tampermonkey.user.js executa em sandbox VM e imita fala recebida via WebSocket', async (t) => {
+    const info = buildBundle({ write: false });
     assert.ok(info.bytes > 10000);
-    const code = fs.readFileSync(path.join(ROOT, 'tampermonkey.user.js'), 'utf8');
+    const code = info.code;
 
     const sentFrames = [];
     const listeners = new Map();
@@ -123,8 +144,7 @@ test('tampermonkey.user.js executa em sandbox VM e imita fala recebida via WebSo
         Uint8Array,
         ArrayBuffer,
         Blob: undefined,
-        setTimeout,
-        clearTimeout,
+        ...scopedTimers(t),
         setInterval: () => 1,
         clearInterval: () => {},
         console,
@@ -187,8 +207,8 @@ test('tampermonkey.user.js executa em sandbox VM e imita fala recebida via WebSo
     assert.equal(balao, 15);
 });
 
-test('tampermonkey.user.js executa Disparador e Entra/Sai no bundle final', async () => {
-    const code = fs.readFileSync(path.join(ROOT, 'tampermonkey.user.js'), 'utf8');
+test('tampermonkey.user.js executa Disparador e Entra/Sai no bundle final', async (t) => {
+    const code = buildBundle({ write: false }).code;
     const sentFrames = [];
     const listeners = new Map();
 
@@ -280,7 +300,7 @@ test('tampermonkey.user.js executa Disparador e Entra/Sai no bundle final', asyn
         localStorage: win.localStorage,
         performance: win.performance,
         TextDecoder, TextEncoder, DataView, Uint8Array, ArrayBuffer,
-        Blob: undefined, setTimeout, clearTimeout,
+        Blob: undefined, ...scopedTimers(t),
         setInterval: () => 1, clearInterval: () => {},
         console, prompt: () => 'p', navigator: { clipboard: { writeText: async () => {} } }
     };
@@ -315,4 +335,14 @@ test('tampermonkey.user.js executa Disparador e Entra/Sai no bundle final', asyn
     await new Promise(r => setTimeout(r, 100));
     assert.ok(sentFrames.some(f => new DataView(f.buffer).getInt16(4, false) === DEFAULT_HEADERS.OUT_ROOM_ENTER), 'Hopper enviou reentrada');
     doc.getElementById('hm-btn-hop-stop').onclick();
+
+    // Desconectar tambem deve cancelar a fila e o disparador, sem retomar envios antigos.
+    ws.emit('message', { data: new PacketWriter().writeString('m').writeInt(888).toArrayBuffer(DEFAULT_HEADERS.IN_ROOM_READY) });
+    doc.getElementById('hm-disp-loop').onchange({ target: { checked: true } });
+    const dispButton = doc.getElementById('hm-btn-disp-toggle');
+    dispButton.onclick();
+    assert.equal(dispButton.textContent, 'Disparando (F8)');
+    ws.readyState = 3;
+    ws.emit('close');
+    assert.equal(dispButton.textContent, 'Disparar (F8)');
 });

@@ -1,4 +1,4 @@
-export const SUITE_VERSION = '15.1';
+export const SUITE_VERSION = '15.1.3';
 export const STORAGE_KEY = 'habblet_mimic_v12_cfg';
 export const HEADER_CACHE_KEY = 'habblet_mimic_headers_cache_v15';
 export const MAX_CHAT_BYTES = 98;

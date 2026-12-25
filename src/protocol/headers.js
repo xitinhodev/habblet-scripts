@@ -1,9 +1,17 @@
 import { DEFAULT_HEADERS, HEADER_CACHE_KEY } from '../constants.js';
 
+function parseHeaderId(value) {
+    const num = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN;
+    return Number.isInteger(num) && num > 0 && num <= 32767 ? num : null;
+}
+
 export class NitroHeaderManager {
     constructor(logger = null, storage = null, host = null) {
         this.logger = logger;
-        this.storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+        this.storage = storage;
+        if (!this.storage) {
+            try { this.storage = typeof localStorage !== 'undefined' ? localStorage : null; } catch {}
+        }
         this.host = host || (typeof location !== 'undefined' ? location.hostname : 'default');
         this.headers = { ...DEFAULT_HEADERS };
         this.sources = {};
@@ -16,6 +24,9 @@ export class NitroHeaderManager {
         this.interestingInSet = new Set();
 
         this._loadCache();
+        this.baseHeaders = { ...this.headers };
+        this.baseSources = { ...this.sources };
+        this.overrides = {};
         this._rebuildInterestingSet();
     }
 
@@ -45,8 +56,8 @@ export class NitroHeaderManager {
             const cached = raw[this.host];
             if (cached && typeof cached === 'object') {
                 for (const [k, v] of Object.entries(cached)) {
-                    if (Object.prototype.hasOwnProperty.call(this.headers, k) && Number.isInteger(v) && v > 0) {
-                        this.headers[k] = v;
+                    if (Object.prototype.hasOwnProperty.call(this.headers, k) && parseHeaderId(v) !== null) {
+                        this.headers[k] = parseHeaderId(v);
                         this.sources[k] = 'cache';
                     }
                 }
@@ -58,31 +69,39 @@ export class NitroHeaderManager {
         if (!this.storage) return;
         try {
             const raw = JSON.parse(this.storage.getItem(HEADER_CACHE_KEY) || '{}');
-            raw[this.host] = { ...this.headers };
+            raw[this.host] = { ...this.baseHeaders };
             this.storage.setItem(HEADER_CACHE_KEY, JSON.stringify(raw));
         } catch {}
     }
 
     applyOverrides(overrides) {
-        if (!overrides || typeof overrides !== 'object') return;
-        for (const [k, v] of Object.entries(overrides)) {
-            const num = parseInt(v, 10);
-            if (Object.prototype.hasOwnProperty.call(this.headers, k) && Number.isInteger(num) && num > 0) {
+        const next = {};
+        Object.assign(this.headers, this.baseHeaders);
+        Object.assign(this.sources, this.baseSources);
+        for (const [k, v] of Object.entries(overrides || {})) {
+            const num = parseHeaderId(v);
+            if (Object.hasOwn(this.headers, k) && num !== null) {
+                next[k] = num;
                 this.headers[k] = num;
                 this.sources[k] = 'override';
             }
         }
+        this.overrides = next;
         this._rebuildInterestingSet();
     }
 
     setHeader(key, val, source = 'override') {
-        const num = parseInt(val, 10);
-        if (!Object.prototype.hasOwnProperty.call(this.headers, key) || !Number.isInteger(num) || num <= 0) {
+        const num = parseHeaderId(val);
+        if (!Object.hasOwn(this.headers, key) || num === null) {
             return false;
         }
-        this.headers[key] = num;
-        this.sources[key] = source;
-        this._rebuildInterestingSet();
+        if (source === 'override') {
+            this.applyOverrides({ ...this.overrides, [key]: num });
+        } else {
+            this.baseHeaders[key] = num;
+            this.baseSources[key] = source;
+            this.applyOverrides(this.overrides);
+        }
         return true;
     }
 
@@ -135,9 +154,10 @@ export class NitroHeaderManager {
     applyNitroMaps(inc, out, overrides = null) {
         if (!inc || !out) return false;
         const setIf = (key, val) => {
-            if (Number.isInteger(val) && val > 0) {
-                this.headers[key] = val;
-                this.sources[key] = 'nitro';
+            const num = parseHeaderId(val);
+            if (num !== null) {
+                this.baseHeaders[key] = num;
+                this.baseSources[key] = 'nitro';
             }
         };
 
@@ -162,11 +182,10 @@ export class NitroHeaderManager {
         setIf('OUT_DESKTOP_VIEW', out.DESKTOP_VIEW);
         setIf('OUT_USER_FIGURE', out.USER_FIGURE);
         setIf('OUT_USER_PROFILE', out.USER_PROFILE);
-        setIf('OUT_CLICK_1', out.UNIT_LOOK || this.headers.OUT_CLICK_1);
-        setIf('OUT_CLICK_2', out.USER_RELATIONSHIPS || this.headers.OUT_CLICK_2);
+        setIf('OUT_CLICK_1', out.UNIT_LOOK);
+        setIf('OUT_CLICK_2', out.USER_RELATIONSHIPS);
 
-        if (overrides) this.applyOverrides(overrides);
-        this._rebuildInterestingSet();
+        this.applyOverrides(overrides ?? this.overrides);
         this.nitroDetectado = true;
         this._saveCache();
         return true;

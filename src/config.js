@@ -1,9 +1,62 @@
-import { ANTI_MUTE_PERFIS, DEFAULT_CONFIG, STORAGE_KEY } from './constants.js';
+import { ANTI_MUTE_PERFIS, DEFAULT_CONFIG, DEFAULT_HEADERS, STORAGE_KEY } from './constants.js';
 import { parseList } from './utils.js';
+
+function isConfigObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function normalizeConfig(input = {}) {
+    if (!isConfigObject(input)) throw new TypeError('JSON invalido de configuracao');
+    const cfg = {};
+    for (const [key, fallback] of Object.entries(DEFAULT_CONFIG)) {
+        const value = input[key];
+        if (typeof fallback === 'boolean' || typeof fallback === 'string') {
+            cfg[key] = typeof value === typeof fallback ? value : fallback;
+        } else if (typeof fallback === 'number') {
+            cfg[key] = typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 2147483647
+                ? value : fallback;
+        }
+    }
+    cfg.dispPacks = {};
+    if (isConfigObject(input.dispPacks)) {
+        for (const [key, value] of Object.entries(input.dispPacks)) {
+            if (!['__proto__', 'prototype', 'constructor'].includes(key) && typeof value === 'string') {
+                cfg.dispPacks[key] = value;
+            }
+        }
+    }
+    cfg.headerOverrides = {};
+    if (isConfigObject(input.headerOverrides)) {
+        for (const [key, value] of Object.entries(input.headerOverrides)) {
+            const num = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+            if (Object.hasOwn(DEFAULT_HEADERS, key) && Number.isInteger(num) && num > 0 && num <= 32767) {
+                cfg.headerOverrides[key] = num;
+            }
+        }
+    }
+    cfg.alvosSalvos = [];
+    for (const item of Array.isArray(input.alvosSalvos) ? input.alvosSalvos : []) {
+        if (!isConfigObject(item)) continue;
+        const nick = typeof item.nick === 'string' ? item.nick.trim() : null;
+        const userId = Number.isSafeInteger(item.userId) && item.userId > 0 ? item.userId : null;
+        if (nick || userId) cfg.alvosSalvos.push({ nick: nick || null, userId });
+    }
+    for (const key of ['ballPos', 'panelPos']) {
+        const pos = input[key];
+        cfg[key] = isConfigObject(pos) && ['left', 'top'].every(axis =>
+            typeof pos[axis] === 'string' && /^-?\d+(?:\.\d+)?px$/.test(pos[axis]))
+            ? { left: pos.left, top: pos.top } : null;
+    }
+    if (!Object.hasOwn(ANTI_MUTE_PERFIS, cfg.perfilAntiMute)) cfg.perfilAntiMute = 'turbo';
+    return cfg;
+}
 
 export class ConfigStore {
     constructor(storage = null) {
-        this.storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+        this.storage = storage;
+        if (!this.storage) {
+            try { this.storage = typeof localStorage !== 'undefined' ? localStorage : null; } catch {}
+        }
         this.cfg = this.load();
         this._saveTimer = null;
         this._lastAlvosRef = null;
@@ -15,10 +68,7 @@ export class ConfigStore {
         try {
             const raw = this.storage ? this.storage.getItem(STORAGE_KEY) : null;
             const salvo = JSON.parse(raw || '{}');
-            const merged = { ...DEFAULT_CONFIG, ...salvo };
-            if (!ANTI_MUTE_PERFIS[merged.perfilAntiMute]) merged.perfilAntiMute = 'turbo';
-            if (!merged.headerOverrides || typeof merged.headerOverrides !== 'object') merged.headerOverrides = {};
-            if (!merged.dispPacks || typeof merged.dispPacks !== 'object') merged.dispPacks = {};
+            const merged = normalizeConfig(salvo);
             if (!salvo._v140Migrated) {
                 merged.hopAntiMute = true;
                 merged.hopAntiRep = true;
@@ -33,7 +83,7 @@ export class ConfigStore {
             }
             return merged;
         } catch {
-            return { ...DEFAULT_CONFIG };
+            return normalizeConfig();
         }
     }
 
@@ -84,28 +134,23 @@ export class ConfigStore {
 
     importJson(jsonText) {
         const parsed = JSON.parse(jsonText);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error('JSON invalido');
-        }
-        this.cfg = {
-            ...DEFAULT_CONFIG,
-            ...parsed,
-            headerOverrides: (parsed.headerOverrides && typeof parsed.headerOverrides === 'object') ? parsed.headerOverrides : {},
-            dispPacks: (parsed.dispPacks && typeof parsed.dispPacks === 'object') ? parsed.dispPacks : {},
-            _v140Migrated: true,
-            _v150Migrated: true
-        };
-        if (!ANTI_MUTE_PERFIS[this.cfg.perfilAntiMute]) this.cfg.perfilAntiMute = 'turbo';
+        return this._replaceConfig(normalizeConfig(parsed));
+    }
+
+    _replaceConfig(next) {
+        if (this._saveTimer) clearTimeout(this._saveTimer);
+        this._saveTimer = null;
+        this._lastAlvosRef = null;
+        // bindEvents captura cfg: manter a identidade evita controles apontando para um objeto antigo.
+        for (const key of Object.keys(this.cfg)) delete this.cfg[key];
+        Object.assign(this.cfg, next, { _v140Migrated: true, _v150Migrated: true });
         this._cachedWhitelistRaw = null;
         this._writeRaw(this.cfg);
         return this.cfg;
     }
 
     reset() {
-        this.cfg = { ...DEFAULT_CONFIG };
-        this._cachedWhitelistRaw = null;
-        this._writeRaw(this.cfg);
-        return this.cfg;
+        return this._replaceConfig(normalizeConfig());
     }
 
     getWhitelistSet() {

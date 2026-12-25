@@ -1,22 +1,46 @@
 // ==UserScript==
 // @name         Habblet Mimic
 // @namespace    https://github.com/xitinhodev/habblet-scripts
-// @version      15.1
+// @version      15.1.3
 // @description  Mimic de chat e visual, disparador e entra/sai pro Habblet.
 // @author       xitinho
 // @homepageURL  https://github.com/xitinhodev/habblet-scripts
 // @downloadURL  https://raw.githubusercontent.com/xitinhodev/habblet-scripts/main/tampermonkey.user.js
 // @updateURL    https://raw.githubusercontent.com/xitinhodev/habblet-scripts/main/tampermonkey.user.js
 // @match        *://*.habblet.city/*
-// @match        *://*/*
+// @match        *://habblet.city/*
+// @match        *://*.habblet.com.br/*
+// @match        *://habblet.com.br/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
 
+/* COBRA_HELP_SIGNATURE_BEGIN
+
+                   /^\/^\
+                 _|__|  o|
+       \/       /~     \_/ \
+        \_______|_________/  \
+                \________     \
+                         \     \____
+                          \         ~-_
+                           ~-____      \
+                                 \      |
+                       ___       /     /
+                      /   ~-____/     /
+                      \              /
+                       ~-__________-~
+
+          COBRA | ASSINATURA DE AJUDA
+          Revisao assistida por ChatGPT
+          Codigo original: xitinhodev
+
+COBRA_HELP_SIGNATURE_END */
+
 (function () {
     'use strict';
 
-    const SUITE_VERSION = '15.1';
+    const SUITE_VERSION = '15.1.3';
     const STORAGE_KEY = 'habblet_mimic_v12_cfg';
     const HEADER_CACHE_KEY = 'habblet_mimic_headers_cache_v15';
     const MAX_CHAT_BYTES = 98;
@@ -343,9 +367,62 @@
         }
     }
 
+    function isConfigObject(value) {
+        return value !== null && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    function normalizeConfig(input = {}) {
+        if (!isConfigObject(input)) throw new TypeError('JSON invalido de configuracao');
+        const cfg = {};
+        for (const [key, fallback] of Object.entries(DEFAULT_CONFIG)) {
+            const value = input[key];
+            if (typeof fallback === 'boolean' || typeof fallback === 'string') {
+                cfg[key] = typeof value === typeof fallback ? value : fallback;
+            } else if (typeof fallback === 'number') {
+                cfg[key] = typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 2147483647
+                    ? value : fallback;
+            }
+        }
+        cfg.dispPacks = {};
+        if (isConfigObject(input.dispPacks)) {
+            for (const [key, value] of Object.entries(input.dispPacks)) {
+                if (!['__proto__', 'prototype', 'constructor'].includes(key) && typeof value === 'string') {
+                    cfg.dispPacks[key] = value;
+                }
+            }
+        }
+        cfg.headerOverrides = {};
+        if (isConfigObject(input.headerOverrides)) {
+            for (const [key, value] of Object.entries(input.headerOverrides)) {
+                const num = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+                if (Object.hasOwn(DEFAULT_HEADERS, key) && Number.isInteger(num) && num > 0 && num <= 32767) {
+                    cfg.headerOverrides[key] = num;
+                }
+            }
+        }
+        cfg.alvosSalvos = [];
+        for (const item of Array.isArray(input.alvosSalvos) ? input.alvosSalvos : []) {
+            if (!isConfigObject(item)) continue;
+            const nick = typeof item.nick === 'string' ? item.nick.trim() : null;
+            const userId = Number.isSafeInteger(item.userId) && item.userId > 0 ? item.userId : null;
+            if (nick || userId) cfg.alvosSalvos.push({ nick: nick || null, userId });
+        }
+        for (const key of ['ballPos', 'panelPos']) {
+            const pos = input[key];
+            cfg[key] = isConfigObject(pos) && ['left', 'top'].every(axis =>
+                typeof pos[axis] === 'string' && /^-?\d+(?:\.\d+)?px$/.test(pos[axis]))
+                ? { left: pos.left, top: pos.top } : null;
+        }
+        if (!Object.hasOwn(ANTI_MUTE_PERFIS, cfg.perfilAntiMute)) cfg.perfilAntiMute = 'turbo';
+        return cfg;
+    }
+
     class ConfigStore {
         constructor(storage = null) {
-            this.storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+            this.storage = storage;
+            if (!this.storage) {
+                try { this.storage = typeof localStorage !== 'undefined' ? localStorage : null; } catch {}
+            }
             this.cfg = this.load();
             this._saveTimer = null;
             this._lastAlvosRef = null;
@@ -357,10 +434,7 @@
             try {
                 const raw = this.storage ? this.storage.getItem(STORAGE_KEY) : null;
                 const salvo = JSON.parse(raw || '{}');
-                const merged = { ...DEFAULT_CONFIG, ...salvo };
-                if (!ANTI_MUTE_PERFIS[merged.perfilAntiMute]) merged.perfilAntiMute = 'turbo';
-                if (!merged.headerOverrides || typeof merged.headerOverrides !== 'object') merged.headerOverrides = {};
-                if (!merged.dispPacks || typeof merged.dispPacks !== 'object') merged.dispPacks = {};
+                const merged = normalizeConfig(salvo);
                 if (!salvo._v140Migrated) {
                     merged.hopAntiMute = true;
                     merged.hopAntiRep = true;
@@ -375,7 +449,7 @@
                 }
                 return merged;
             } catch {
-                return { ...DEFAULT_CONFIG };
+                return normalizeConfig();
             }
         }
 
@@ -426,28 +500,23 @@
 
         importJson(jsonText) {
             const parsed = JSON.parse(jsonText);
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                throw new Error('JSON invalido');
-            }
-            this.cfg = {
-                ...DEFAULT_CONFIG,
-                ...parsed,
-                headerOverrides: (parsed.headerOverrides && typeof parsed.headerOverrides === 'object') ? parsed.headerOverrides : {},
-                dispPacks: (parsed.dispPacks && typeof parsed.dispPacks === 'object') ? parsed.dispPacks : {},
-                _v140Migrated: true,
-                _v150Migrated: true
-            };
-            if (!ANTI_MUTE_PERFIS[this.cfg.perfilAntiMute]) this.cfg.perfilAntiMute = 'turbo';
+            return this._replaceConfig(normalizeConfig(parsed));
+        }
+
+        _replaceConfig(next) {
+            if (this._saveTimer) clearTimeout(this._saveTimer);
+            this._saveTimer = null;
+            this._lastAlvosRef = null;
+            // bindEvents captura cfg: manter a identidade evita controles apontando para um objeto antigo.
+            for (const key of Object.keys(this.cfg)) delete this.cfg[key];
+            Object.assign(this.cfg, next, { _v140Migrated: true, _v150Migrated: true });
             this._cachedWhitelistRaw = null;
             this._writeRaw(this.cfg);
             return this.cfg;
         }
 
         reset() {
-            this.cfg = { ...DEFAULT_CONFIG };
-            this._cachedWhitelistRaw = null;
-            this._writeRaw(this.cfg);
-            return this.cfg;
+            return this._replaceConfig(normalizeConfig());
         }
 
         getWhitelistSet() {
@@ -491,7 +560,7 @@
         }
 
         canRead(n) {
-            return this.remaining() >= n;
+            return Number.isInteger(n) && n >= 0 && this.remaining() >= n;
         }
 
         readByte() {
@@ -531,6 +600,9 @@
 
     class PacketWriter {
         constructor(initialCap = 256) {
+            if (!Number.isSafeInteger(initialCap) || initialCap < 6) {
+                throw new RangeError('Capacidade deve ser um inteiro de pelo menos 6 bytes');
+            }
             this.buf = new Uint8Array(initialCap);
             this.view = new DataView(this.buf.buffer);
             this.pos = 6; // reserva 4B length + 2B headerId
@@ -572,7 +644,8 @@
         }
 
         writeString(str) {
-            const bytes = textEncoder.encode(str || '');
+            const bytes = textEncoder.encode(str ?? '');
+            if (bytes.byteLength > 65535) throw new RangeError('String excede 65535 bytes UTF-8');
             this._ensure(2 + bytes.byteLength);
             this.view.setUint16(this.pos, bytes.byteLength, false);
             this.pos += 2;
@@ -580,6 +653,15 @@
                 this.buf.set(bytes, this.pos);
                 this.pos += bytes.byteLength;
             }
+            return this;
+        }
+
+        writeBytes(bytes) {
+            const chunk = toUint8Array(bytes);
+            if (!chunk) throw new TypeError('writeBytes espera um buffer binario');
+            this._ensure(chunk.byteLength);
+            this.buf.set(chunk, this.pos);
+            this.pos += chunk.byteLength;
             return this;
         }
 
@@ -591,8 +673,13 @@
         }
     }
 
+    const MAX_RX_BUFFER_BYTES = 32 * 1024 * 1024;
+
     class RxStreamBuffer {
         constructor(initialCap = 65536, onError = null) {
+            if (!Number.isSafeInteger(initialCap) || initialCap < 6 || initialCap > MAX_RX_BUFFER_BYTES) {
+                throw new RangeError('Capacidade RX deve estar entre 6 bytes e 32 MiB');
+            }
             this.buf = new Uint8Array(initialCap);
             this.view = new DataView(this.buf.buffer);
             this.head = 0;
@@ -611,6 +698,12 @@
 
         push(chunk) {
             if (!chunk || chunk.byteLength === 0) return;
+            // Limita memoria retida por um frame incompleto ou corrompido.
+            if (this.length + chunk.byteLength > MAX_RX_BUFFER_BYTES) {
+                this.reset();
+                if (this.onError) this.onError(chunk.byteLength);
+                return;
+            }
             const needed = this.tail + chunk.byteLength;
             if (needed > this.buf.byteLength) {
                 if (this.head > 0 && (this.length + chunk.byteLength) <= this.buf.byteLength) {
@@ -618,8 +711,8 @@
                     this.tail -= this.head;
                     this.head = 0;
                 } else {
-                    let newCap = this.buf.byteLength * 2;
-                    while (newCap < this.length + chunk.byteLength) newCap *= 2;
+                    let newCap = Math.min(MAX_RX_BUFFER_BYTES, this.buf.byteLength * 2);
+                    while (newCap < this.length + chunk.byteLength) newCap = Math.min(MAX_RX_BUFFER_BYTES, newCap * 2);
                     const next = new Uint8Array(newCap);
                     next.set(this.buf.subarray(this.head, this.tail), 0);
                     this.buf = next;
@@ -633,37 +726,81 @@
         }
 
         drainPackets(interestingSet, onPacket) {
-            while (this.length >= 4) {
-                const len = this.view.getInt32(this.head, false);
-                if (len < 2 || len > 15 * 1024 * 1024) {
-                    if (this.onError) this.onError(len);
+            try {
+                while (this.length >= 4) {
+                    const len = this.view.getInt32(this.head, false);
+                    if (len < 2 || len > 15 * 1024 * 1024) {
+                        this.reset();
+                        if (this.onError) this.onError(len);
+                        return;
+                    }
+                    if (this.length < 4 + len) break;
+
+                    const headerId = this.view.getInt16(this.head + 4, false);
+                    const bodyStart = this.head + 6;
+                    this.head += 4 + len;
+                    if (!interestingSet || interestingSet.has(headerId)) {
+                        const bodyView = this.buf.subarray(bodyStart, this.head);
+                        onPacket(headerId, bodyView);
+                    }
+                }
+            } finally {
+                if (this.head === this.tail) {
                     this.reset();
-                    return;
+                } else if (this.head > 8192) {
+                    this.buf.copyWithin(0, this.head, this.tail);
+                    this.tail -= this.head;
+                    this.head = 0;
                 }
-                if (this.length < 4 + len) break;
-
-                const headerId = this.view.getInt16(this.head + 4, false);
-                if (!interestingSet || interestingSet.has(headerId)) {
-                    const bodyView = this.buf.subarray(this.head + 6, this.head + 4 + len);
-                    onPacket(headerId, bodyView);
-                }
-                this.head += 4 + len;
-            }
-
-            if (this.head === this.tail) {
-                this.reset();
-            } else if (this.head > 8192) {
-                this.buf.copyWithin(0, this.head, this.tail);
-                this.tail -= this.head;
-                this.head = 0;
             }
         }
+    }
+
+    // Mantem o caminho ArrayBuffer sincrono, mas nunca ultrapassa um Blob pendente.
+    function createSocketMessageReceiver(onBytes, onError = null) {
+        let closed = false;
+        let pending = 0;
+        let queue = Promise.resolve();
+
+        const report = error => {
+            try { if (onError) onError(error); } catch {}
+        };
+
+        return {
+            receive(data) {
+                if (closed) return;
+                const direct = toUint8Array(data);
+                const isBlob = typeof Blob !== 'undefined' && data instanceof Blob;
+                if (!direct && !isBlob) return;
+                if (direct && pending === 0) {
+                    try { onBytes(direct); } catch (error) { report(error); }
+                    return;
+                }
+
+                pending++;
+                queue = queue.then(async () => {
+                    if (closed) return;
+                    const bytes = direct || new Uint8Array(await data.arrayBuffer());
+                    if (!closed) onBytes(bytes);
+                }).catch(report).finally(() => { pending--; });
+                return queue;
+            },
+            close() { closed = true; }
+        };
+    }
+
+    function parseHeaderId(value) {
+        const num = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN;
+        return Number.isInteger(num) && num > 0 && num <= 32767 ? num : null;
     }
 
     class NitroHeaderManager {
         constructor(logger = null, storage = null, host = null) {
             this.logger = logger;
-            this.storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+            this.storage = storage;
+            if (!this.storage) {
+                try { this.storage = typeof localStorage !== 'undefined' ? localStorage : null; } catch {}
+            }
             this.host = host || (typeof location !== 'undefined' ? location.hostname : 'default');
             this.headers = { ...DEFAULT_HEADERS };
             this.sources = {};
@@ -676,6 +813,9 @@
             this.interestingInSet = new Set();
 
             this._loadCache();
+            this.baseHeaders = { ...this.headers };
+            this.baseSources = { ...this.sources };
+            this.overrides = {};
             this._rebuildInterestingSet();
         }
 
@@ -705,8 +845,8 @@
                 const cached = raw[this.host];
                 if (cached && typeof cached === 'object') {
                     for (const [k, v] of Object.entries(cached)) {
-                        if (Object.prototype.hasOwnProperty.call(this.headers, k) && Number.isInteger(v) && v > 0) {
-                            this.headers[k] = v;
+                        if (Object.prototype.hasOwnProperty.call(this.headers, k) && parseHeaderId(v) !== null) {
+                            this.headers[k] = parseHeaderId(v);
                             this.sources[k] = 'cache';
                         }
                     }
@@ -718,31 +858,39 @@
             if (!this.storage) return;
             try {
                 const raw = JSON.parse(this.storage.getItem(HEADER_CACHE_KEY) || '{}');
-                raw[this.host] = { ...this.headers };
+                raw[this.host] = { ...this.baseHeaders };
                 this.storage.setItem(HEADER_CACHE_KEY, JSON.stringify(raw));
             } catch {}
         }
 
         applyOverrides(overrides) {
-            if (!overrides || typeof overrides !== 'object') return;
-            for (const [k, v] of Object.entries(overrides)) {
-                const num = parseInt(v, 10);
-                if (Object.prototype.hasOwnProperty.call(this.headers, k) && Number.isInteger(num) && num > 0) {
+            const next = {};
+            Object.assign(this.headers, this.baseHeaders);
+            Object.assign(this.sources, this.baseSources);
+            for (const [k, v] of Object.entries(overrides || {})) {
+                const num = parseHeaderId(v);
+                if (Object.hasOwn(this.headers, k) && num !== null) {
+                    next[k] = num;
                     this.headers[k] = num;
                     this.sources[k] = 'override';
                 }
             }
+            this.overrides = next;
             this._rebuildInterestingSet();
         }
 
         setHeader(key, val, source = 'override') {
-            const num = parseInt(val, 10);
-            if (!Object.prototype.hasOwnProperty.call(this.headers, key) || !Number.isInteger(num) || num <= 0) {
+            const num = parseHeaderId(val);
+            if (!Object.hasOwn(this.headers, key) || num === null) {
                 return false;
             }
-            this.headers[key] = num;
-            this.sources[key] = source;
-            this._rebuildInterestingSet();
+            if (source === 'override') {
+                this.applyOverrides({ ...this.overrides, [key]: num });
+            } else {
+                this.baseHeaders[key] = num;
+                this.baseSources[key] = source;
+                this.applyOverrides(this.overrides);
+            }
             return true;
         }
 
@@ -795,9 +943,10 @@
         applyNitroMaps(inc, out, overrides = null) {
             if (!inc || !out) return false;
             const setIf = (key, val) => {
-                if (Number.isInteger(val) && val > 0) {
-                    this.headers[key] = val;
-                    this.sources[key] = 'nitro';
+                const num = parseHeaderId(val);
+                if (num !== null) {
+                    this.baseHeaders[key] = num;
+                    this.baseSources[key] = 'nitro';
                 }
             };
 
@@ -822,11 +971,10 @@
             setIf('OUT_DESKTOP_VIEW', out.DESKTOP_VIEW);
             setIf('OUT_USER_FIGURE', out.USER_FIGURE);
             setIf('OUT_USER_PROFILE', out.USER_PROFILE);
-            setIf('OUT_CLICK_1', out.UNIT_LOOK || this.headers.OUT_CLICK_1);
-            setIf('OUT_CLICK_2', out.USER_RELATIONSHIPS || this.headers.OUT_CLICK_2);
+            setIf('OUT_CLICK_1', out.UNIT_LOOK);
+            setIf('OUT_CLICK_2', out.USER_RELATIONSHIPS);
 
-            if (overrides) this.applyOverrides(overrides);
-            this._rebuildInterestingSet();
+            this.applyOverrides(overrides ?? this.overrides);
             this.nitroDetectado = true;
             this._saveCache();
             return true;
@@ -3291,12 +3439,20 @@
         let jogoSocket = null;
         let rawSend = null;
 
+        const report = (label, error) => {
+            try { logger?.log('err', `${label}: ${error.message}`, 'err'); } catch {}
+        };
+        function observe(callback, ...args) {
+            try { if (callback) callback(...args); } catch (error) { report('Erro no observador WebSocket', error); }
+        }
+
         function vincularSocket(ws, originalSend) {
+            if (ws.readyState !== NativeWebSocket.OPEN) return;
             if (jogoSocket === ws) return;
             jogoSocket = ws;
             rawSend = originalSend.bind(ws);
             logger?.log('proto', `WebSocket de jogo vinculado (${ws.url || 'ws'})`);
-            if (onSocketOpen) onSocketOpen(ws);
+            observe(onSocketOpen, ws);
         }
 
         function podeEscrever() {
@@ -3305,15 +3461,20 @@
 
         function sendRaw(buffer) {
             if (!podeEscrever() || !rawSend) return false;
-            rawSend(buffer);
-            return true;
+            try {
+                rawSend(buffer);
+                return true;
+            } catch (error) {
+                report('Falha ao enviar pacote', error);
+                return false;
+            }
         }
 
         const HookedWebSocket = new Proxy(NativeWebSocket, {
             construct(target, args, newTarget) {
                 const ws = Reflect.construct(target, args, newTarget);
                 const url = args[0] ? String(args[0]) : '';
-                const filterKey = (configStore.cfg.wsUrlFilter || 'game').trim().toLowerCase();
+                const filterKey = (configStore.cfg.wsUrlFilter ?? 'game').trim().toLowerCase();
                 const matchesFilter = !filterKey || url.toLowerCase().includes(filterKey);
 
                 if (matchesFilter) {
@@ -3321,8 +3482,6 @@
                     const rxStream = new RxStreamBuffer(65536, (badLen) => {
                         logger?.log('err', `Frame RX invalido (len=${badLen}), buffer resetado`, 'err');
                     });
-
-                    let blobQueue = Promise.resolve();
 
                     const processChunkBytes = (chunk) => {
                         if (!chunk || chunk.byteLength === 0) return;
@@ -3337,14 +3496,19 @@
                             ) {
                                 if (jogoSocket !== ws) vincularSocket(ws, originalSend);
                             }
-                            onPacket(headerId, bodyView);
+                            observe(onPacket, headerId, bodyView);
                         });
                     };
+
+                    const receiver = createSocketMessageReceiver(processChunkBytes, error => {
+                        rxStream.reset();
+                        report('Erro ao receber mensagem WebSocket', error);
+                    });
 
                     ws.send = function (data) {
                         const u8 = toUint8Array(data);
                         if (u8 && u8.byteLength >= 6 && onOutgoingBytes) {
-                            onOutgoingBytes(u8);
+                            observe(onOutgoingBytes, u8);
                         }
                         return originalSend.apply(this, arguments);
                     };
@@ -3354,27 +3518,18 @@
                     });
 
                     ws.addEventListener('close', () => {
+                        receiver.close();
                         rxStream.reset();
                         if (jogoSocket === ws) {
                             jogoSocket = null;
                             rawSend = null;
                             logger?.log('proto', 'WebSocket desconectado', 'warn');
-                            if (onSocketClose) onSocketClose();
+                            observe(onSocketClose);
                         }
                     });
 
                     ws.addEventListener('message', (event) => {
-                        const direct = toUint8Array(event.data);
-                        if (direct) {
-                            processChunkBytes(direct);
-                            return;
-                        }
-                        if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
-                            blobQueue = blobQueue
-                                .then(() => event.data.arrayBuffer())
-                                .then((ab) => processChunkBytes(new Uint8Array(ab)))
-                                .catch(() => {});
-                        }
+                        receiver.receive(event.data);
                     });
                 }
 
@@ -4216,7 +4371,7 @@
                 if (!file) return;
                 try {
                     this.configStore.importJson(await file.text());
-                    this.headerManager.applyOverrides(this.configStore.cfg.headerOverrides);
+                    this.applyConfigToRuntime();
                     this.syncInputsFromConfig();
                     this.atualizarVisibilidadeCampoNick();
                     this.renderizarPacksDisparador();
@@ -4449,6 +4604,7 @@
             };
             $('hm-btn-reset-cfg').onclick = () => {
                 this.configStore.reset();
+                this.applyConfigToRuntime();
                 this.syncInputsFromConfig();
                 this.renderizarPacksDisparador();
                 this.renderizarHeadersInspector();
@@ -4462,6 +4618,24 @@
 
             this.tornarArrastavel(ball, ball, () => this.alternarMenu(), (pos) => { cfg.ballPos = pos; this.configStore.save(); });
             this.tornarArrastavel(panel, $('hm-drag'), null, (pos) => { cfg.panelPos = pos; this.configStore.save(); });
+        }
+
+        applyConfigToRuntime() {
+            // Invalida tarefas da configuracao anterior antes de restaurar os alvos importados.
+            this.disparador.parar(true);
+            this.hopper.parar(true);
+            this.mimic.limparTudo();
+            this.mimic.selecionandoAlvo = false;
+            this.targets.alvosMap.clear();
+            this.targets.sentinelaFake = null;
+            this.targets.mimicAtivo = false;
+            this.targets.restoreSavedTargets();
+            this.targets.onUsersBatch([...this.targets.usuariosPorIndex.values()]);
+            this.headerManager.applyOverrides(this.configStore.cfg.headerOverrides);
+            this.configStore.save(this.targets.alvosMap, true);
+            this.renderizarAlvosAtivos();
+            this.renderizarRadar();
+            this.atualizarUIEstado();
         }
 
         trocarAba(aba) {
@@ -5355,7 +5529,15 @@
             },
             onSocketClose: () => {
                 ui?.atualizarIndicadorConexao(false);
+                disparador.parar(true);
+                mimicEngine.limparTudo();
+                shield.onRoomExit();
+                targetManager.limparEstadoDoQuarto();
+                hopper.estaEmQuarto = false;
                 if (hopper.ativo) hopper.parar(false, 'WebSocket desconectado.');
+                ui?.renderizarAlvosAtivos();
+                ui?.renderizarRadar();
+                ui?.renderizarUsuariosSalaDisparador();
             }
         });
 
@@ -5406,9 +5588,8 @@
                 if (ui.mounted) return true;
                 if (shouldMountUI()) {
                     ui.mount();
-                    return true;
                 }
-                return false;
+                return ui.mounted;
             };
 
             window.addEventListener('DOMContentLoaded', tryAutoMount);

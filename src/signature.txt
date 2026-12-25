@@ -1,0 +1,21 @@
+/* COBRA_HELP_SIGNATURE_BEGIN
+
+                   /^\/^\
+                 _|__|  o|
+       \/       /~     \_/ \
+        \_______|_________/  \
+                \________     \
+                         \     \____
+                          \         ~-_
+                           ~-____      \
+                                 \      |
+                       ___       /     /
+                      /   ~-____/     /
+                      \              /
+                       ~-__________-~
+
+          COBRA | ASSINATURA DE AJUDA
+          Revisao assistida por ChatGPT
+          Codigo original: xitinhodev
+
+COBRA_HELP_SIGNATURE_END */

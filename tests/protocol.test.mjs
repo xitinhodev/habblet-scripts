@@ -12,7 +12,7 @@ import {
     parseUserChange,
     parseUsersPacket
 } from '../src/protocol/packets.js';
-import { RxStreamBuffer } from '../src/protocol/stream.js';
+import { MAX_RX_BUFFER_BYTES, RxStreamBuffer } from '../src/protocol/stream.js';
 
 test('ByteReader & PacketWriter round-trip UTF-8 com acentos e emojis', () => {
     const ab = new PacketWriter()
@@ -188,4 +188,91 @@ test('NitroHeaderManager extrai sintaxe enum e literal', () => {
     assert.equal(mgr.headers.OUT_TALK, 1399);
     assert.ok(mgr.interestingInSet.has(1555));
     assert.ok(mgr.interestingInSet.has(3999));
+});
+
+test('PacketWriter rejeita strings maiores que o campo UTF-8 de 16 bits sem corromper o pacote', () => {
+    const writer = new PacketWriter().writeInt(42);
+    const before = writer.pos;
+    assert.throws(() => writer.writeString('🔥'.repeat(16384)), RangeError);
+    assert.equal(writer.pos, before);
+    writer.writeString('a'.repeat(65535));
+    const reader = new ByteReader(new Uint8Array(writer.toArrayBuffer(1), 6));
+    assert.equal(reader.readInt(), 42);
+    assert.equal(reader.readString().length, 65535);
+});
+
+test('capacidades invalidas sao rejeitadas antes de entrar em loop de crescimento', () => {
+    for (const capacity of [0, -1, 1, 2.5, NaN, Infinity]) {
+        assert.throws(() => new PacketWriter(capacity), RangeError);
+        assert.throws(() => new RxStreamBuffer(capacity), RangeError);
+    }
+});
+
+test('RxStreamBuffer nao entrega novamente um pacote cujo consumidor lancou erro', () => {
+    const stream = new RxStreamBuffer(32);
+    const first = new Uint8Array(new PacketWriter().toArrayBuffer(10));
+    const second = new Uint8Array(new PacketWriter().toArrayBuffer(20));
+    stream.push(first);
+    stream.push(second);
+    assert.throws(() => stream.drainPackets(null, () => { throw new Error('consumidor'); }), /consumidor/);
+    const received = [];
+    stream.drainPackets(null, header => received.push(header));
+    assert.deepEqual(received, [20]);
+    assert.equal(stream.length, 0);
+});
+
+test('remover overrides restaura headers detectados sem manter o override antigo', () => {
+    const mgr = new NitroHeaderManager();
+    mgr.applyNitroMaps({ UNIT_CHAT: 1500 }, { UNIT_CHAT: 1300 });
+    mgr.applyOverrides({ IN_TALK: 1600 });
+    assert.equal(mgr.headers.IN_TALK, 1600);
+    mgr.applyOverrides({});
+    assert.equal(mgr.headers.IN_TALK, 1500);
+    assert.equal(mgr.sources.IN_TALK, 'nitro');
+    assert.equal(mgr.headers.OUT_TALK, 1300);
+});
+
+test('headers fora do int16 e valores parcialmente numericos nao sao aceitos', () => {
+    const mgr = new NitroHeaderManager();
+    for (const value of [32768, 65535, -1, 0, '1314oops', 2.5]) {
+        assert.equal(mgr.setHeader('IN_TALK', value), false);
+    }
+    assert.equal(mgr.headers.IN_TALK, DEFAULT_HEADERS.IN_TALK);
+});
+
+test('stream suporta fragmentacao variavel com compactacao sem perder bytes ou pacotes', () => {
+    const frames = Array.from({ length: 60 }, (_, i) => new Uint8Array(new PacketWriter()
+        .writeString(`pacote ${i} 🔥`.repeat(50)).toArrayBuffer(i + 1)));
+    const combined = new Uint8Array(frames.reduce((sum, frame) => sum + frame.length, 0));
+    let offset = 0;
+    for (const frame of frames) { combined.set(frame, offset); offset += frame.length; }
+    const received = [];
+    const stream = new RxStreamBuffer(31);
+    for (let cursor = 0, step = 1; cursor < combined.length; step++) {
+        const size = (step * 997) % 5000 + 1;
+        stream.push(combined.subarray(cursor, cursor + size));
+        stream.drainPackets(null, (header, bytes) => received.push([header, new ByteReader(bytes).readString()]));
+        cursor += size;
+    }
+    assert.deepEqual(received, frames.map((frame, i) => [i + 1, new ByteReader(frame.subarray(6)).readString()]));
+    assert.equal(stream.length, 0);
+});
+
+test('stream limita memoria de frame incompleto e aceita novo pacote depois de resetar', () => {
+    const errors = [];
+    const stream = new RxStreamBuffer(64, len => errors.push(len));
+    stream.push(new Uint8Array(MAX_RX_BUFFER_BYTES + 1));
+    assert.equal(stream.length, 0);
+    assert.equal(stream.buf.byteLength, 64);
+    assert.equal(errors.length, 1);
+    stream.push(new Uint8Array(new PacketWriter().toArrayBuffer(1)));
+    const received = [];
+    stream.drainPackets(null, header => received.push(header));
+    assert.deepEqual(received, [1]);
+});
+
+test('writeBytes respeita offset de DataView e preserva bytes binarios', () => {
+    const bytes = new Uint8Array([99, 1, 2, 3, 99]);
+    const packet = new PacketWriter().writeBytes(new DataView(bytes.buffer, 1, 3)).toArrayBuffer(1);
+    assert.deepEqual(new Uint8Array(packet, 6), new Uint8Array([1, 2, 3]));
 });
