@@ -1,14 +1,16 @@
 // ==UserScript==
 // @name         Habblet Room Cloner
 // @namespace    https://github.com/xitinhodev/habblet-scripts
-// @version      11.2.3
+// @version      11.2.4
 // @description  Suite completa de quarto no Habblet: copiar/colar (chao, parede, pintura, wireds), recolhedor rapido, construtor em lote, pixel art / estatua 3D e inspetor de pacotes.
 // @author       xitinho
 // @homepageURL  https://github.com/xitinhodev/habblet-scripts
 // @downloadURL  https://raw.githubusercontent.com/xitinhodev/habblet-scripts/main/room-cloner.user.js
 // @updateURL    https://raw.githubusercontent.com/xitinhodev/habblet-scripts/main/room-cloner.user.js
 // @match        *://*.habblet.city/*
+// @match        *://habblet.city/*
 // @match        *://*.habblet.com.br/*
+// @match        *://habblet.com.br/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -8246,7 +8248,7 @@ COBRA_HELP_SIGNATURE_END */
         const btnToggle = document.createElement('div');
         btnToggle.id = 'cloner-toggle-ball';
         btnToggle.innerText = 'RC';
-        btnToggle.title = 'Abrir/Fechar Room Cloner v11.2.3 (F2)';
+        btnToggle.title = 'Abrir/Fechar Room Cloner v11.2.4 (F2)';
         btnToggle.style.cssText = `
             position: fixed; bottom: 20px; left: 20px; width: 42px; height: 42px;
             background: linear-gradient(135deg, #10b981, #0284c7); border: 1px solid #34d399;
@@ -8262,7 +8264,7 @@ COBRA_HELP_SIGNATURE_END */
 
         panel.innerHTML = `
             <div id="cloner-header">
-                <span class="rc-title">ROOM CLONER <span style="font-size:10px;color:#38bdf8;">v11.2.3</span></span>
+                <span class="rc-title">ROOM CLONER <span style="font-size:10px;color:#38bdf8;">v11.2.4</span></span>
                 <span id="cloner-ws" class="rc-ws-pill" style="color:${activeSocket ? '#4ade80' : '#f87171'};">${activeSocket ? 'WS ON' : 'WS OFF'}</span>
                 <span id="cloner-close" class="rc-close">X</span>
             </div>
